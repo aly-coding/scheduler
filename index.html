@@ -50,12 +50,6 @@
     .hero-tags { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
     .hero-tag { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.15); color: rgba(255,255,255,.8); font-size: 0.74rem; font-weight: 500; padding: 3px 10px; border-radius: 20px; }
 
-    /* ── SETUP NOTICE ── */
-    .setup-banner { background: #FFFBEB; border: 1.5px solid #FCD34D; border-radius: 12px; padding: 1rem 1.25rem; margin: 1.5rem auto; max-width: 860px; display: flex; align-items: flex-start; gap: 12px; font-size: 0.875rem; }
-    .setup-banner.hidden { display: none; }
-    .setup-banner strong { color: #92400E; }
-    .setup-banner code { background: #FEF3C7; color: #78350F; padding: 1px 6px; border-radius: 4px; font-size: 0.8rem; }
-
     /* ── MAIN LAYOUT ── */
     .main { max-width: 860px; margin: 0 auto; padding: 2rem 1.5rem 5rem; }
 
@@ -237,16 +231,6 @@
   </div>
 </section>
 
-<!-- SETUP BANNER -->
-<div id="setup-banner" class="setup-banner hidden" style="padding: 1rem 1.5rem; margin: 1.5rem auto; max-width: 860px;">
-  <span style="font-size:1.1rem">⚠️</span>
-  <div>
-    <strong>Setup required:</strong> Open <code>schedule/index.html</code> and replace
-    <code>YOUR_APPS_SCRIPT_URL</code> with your deployed Google Apps Script URL.
-    See <code>schedule/Code.gs</code> for setup instructions.
-  </div>
-</div>
-
 <!-- BOOKING WIDGET -->
 <main class="main" id="booking-main">
 
@@ -371,8 +355,7 @@
 
 <script>
 // ─── CONFIG ────────────────────────────────────────────────────────
-// Replace with your Google Apps Script web app URL after deploying Code.gs
-const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycby-22cCr3ZOL0hOSS1ZA3eGL6aCaRCHROzavR0UQXAPmtC25SEc41weHtoJbaMlb_6WLw/exec';
+const API_BASE = '/api/calendar';
 
 // ─── STATE ─────────────────────────────────────────────────────────
 const S = {
@@ -398,10 +381,6 @@ const SESSION_LABELS = { discovery: 'Discovery Call', coaching: '1:1 Coaching Se
   const now = new Date();
   S.calYear  = now.getFullYear();
   S.calMonth = now.getMonth() + 1;
-
-  if (APPS_SCRIPT_URL === 'YOUR_APPS_SCRIPT_URL') {
-    document.getElementById('setup-banner').classList.remove('hidden');
-  }
 })();
 
 // ─── STEP 1: SESSION SELECTION ─────────────────────────────────────
@@ -424,29 +403,12 @@ function selectSession(type, duration) {
 
 // ─── STEP 2: CALENDAR ──────────────────────────────────────────────
 async function loadAvailableDates() {
-  if (APPS_SCRIPT_URL === 'YOUR_APPS_SCRIPT_URL') {
-    // Demo mode: highlight next few weekdays so the flow is testable
-    const demo = new Set();
-    const now  = new Date();
-    for (let i = 1; demo.size < 6; i++) {
-      const d = new Date(now.getTime() + i * 86400000);
-      if (d.getFullYear() === S.calYear && d.getMonth() + 1 === S.calMonth
-          && [1,2,3,4,5].includes(d.getDay())) {
-        demo.add(dateFmt(d));
-      }
-      if (i > 60) break;
-    }
-    S.availableDates = demo;
-    renderCalendarCells();
-    return;
-  }
   S.calLoading     = true;
   S.availableDates = new Set();
   renderCalendarCells();
 
   try {
-    const url  = `${APPS_SCRIPT_URL}?action=month&year=${S.calYear}&month=${S.calMonth}&duration=${S.duration}`;
-    const data = await fetchJSON(url);
+    const data = await callAPI({ action: 'availability', year: S.calYear, month: S.calMonth, duration: S.duration });
     S.availableDates = new Set(data.dates || []);
   } catch (e) {
     console.error('Failed to load dates', e);
@@ -527,21 +489,8 @@ async function selectDate(dateStr) {
   S.slotsLoading = true;
   renderSlots();
 
-  if (APPS_SCRIPT_URL === 'YOUR_APPS_SCRIPT_URL') {
-    S.slotsLoading = false;
-    S.availableSlots = [
-      { start: '9:00 AM',  end: '9:20 AM',  startISO: '' },
-      { start: '9:30 AM',  end: '9:50 AM',  startISO: '' },
-      { start: '10:00 AM', end: '10:20 AM', startISO: '' },
-      { start: '2:00 PM',  end: '2:20 PM',  startISO: '' },
-    ];
-    renderSlots();
-    return;
-  }
-
   try {
-    const url  = `${APPS_SCRIPT_URL}?action=slots&date=${dateStr}&duration=${S.duration}`;
-    const data = await fetchJSON(url);
+    const data = await callAPI({ action: 'slots', date: dateStr, duration: S.duration });
     S.availableSlots = data.slots || [];
   } catch (e) {
     S.availableSlots = [];
@@ -615,20 +564,18 @@ async function submitBooking() {
   btn.classList.add('loading');
   btn.disabled = true;
 
-  if (APPS_SCRIPT_URL === 'YOUR_APPS_SCRIPT_URL') {
-    await delay(1200);
-    showConfirmation(name, email);
-    return;
-  }
-
   try {
     const payload = {
       name, email, notes,
       sessionType: S.sessionType,
       startISO:    S.selectedSlot.startISO,
     };
-    const url  = `${APPS_SCRIPT_URL}?action=book&data=${encodeURIComponent(JSON.stringify(payload))}`;
-    const data = await fetchJSON(url);
+    const resp = await fetch(`${API_BASE}?action=book`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json();
 
     if (data.success) {
       showConfirmation(name, email);
@@ -711,25 +658,18 @@ function nextMonth() {
 }
 
 // ─── HELPERS ──────────────────────────────────────────────────────
-// JSONP avoids the Apps Script redirect-CORS issue that blocks fetch() on all static hosts
-function fetchJSON(url) {
-  return new Promise((resolve, reject) => {
-    const id     = 'cb_' + Date.now() + '_' + Math.random().toString(36).slice(2);
-    const script = document.createElement('script');
-    const cleanup = () => { delete window[id]; script.parentNode && script.parentNode.removeChild(script); };
-    const timer  = setTimeout(() => { cleanup(); reject(new Error('Request timed out')); }, 15000);
-    window[id] = (data) => { clearTimeout(timer); cleanup(); resolve(data); };
-    script.onerror = () => { clearTimeout(timer); cleanup(); reject(new Error('Failed to reach server')); };
-    script.src = url + (url.includes('?') ? '&' : '?') + 'callback=' + id;
-    document.head.appendChild(script);
-  });
+async function callAPI(params) {
+  const url = new URL(API_BASE, window.location.href);
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
+  const r = await fetch(url.toString());
+  if (!r.ok) throw new Error(`API error ${r.status}`);
+  return r.json();
 }
 
 function show(id) { document.getElementById(id).classList.remove('hidden'); }
 function hide(id) { document.getElementById(id).classList.add('hidden'); }
 function pad(n)   { return String(n).padStart(2, '0'); }
 function dateFmt(d) { return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; }
-function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
 function escHtml(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function showErr(id, show) {
   const el = document.getElementById(id);
